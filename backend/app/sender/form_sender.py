@@ -99,9 +99,13 @@ def _compute_visit_order(
     page indices that this respondent would visit.
     """
     visited: list[int] = []
+    seen: set[int] = set()
     current: int | None = sorted_pages[0]
 
     while current is not None:
+        if current in seen:
+            raise ValueError(f"Обнаружен циклический переход к разделу {current + 1}")
+        seen.add(current)
         visited.append(current)
         current = _next_page(current, pages.get(current, []), payload, sorted_pages, page_transitions)
 
@@ -201,7 +205,14 @@ async def submit_response(
 
     # Compute which pages this respondent visits (follows branching)
     if total_pages > 1:
-        visited = _compute_visit_order(pages, payload, sorted_pages, page_transitions)
+        try:
+            visited = _compute_visit_order(pages, payload, sorted_pages, page_transitions)
+        except ValueError as exc:
+            message = f"Ответ #{index}: {exc}"
+            logger.warning(message)
+            if log_cb:
+                await log_cb("ERROR", message)
+            return False
 
         # Keep answers only for visited pages
         entry_ids = {
@@ -217,7 +228,6 @@ async def submit_response(
             f"{len(final_payload)} полей"
         )
     else:
-        visited          = sorted_pages or [0]
         final_payload    = payload
         page_history_str = "0"
 

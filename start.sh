@@ -5,15 +5,15 @@ set -e
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 BACKEND="$ROOT/backend"
 FRONTEND="$ROOT/frontend"
-VENV="$BACKEND/venv"
+VENV="$BACKEND/.venv"
 REQ_FILE="$BACKEND/requirements.txt"
 REQ_STAMP="$VENV/.req_hash"
-PKG_FILE="$FRONTEND/package.json"
-PKG_STAMP="$FRONTEND/.pkg_hash"
+PKG_FILE="$FRONTEND/package-lock.json"
+PKG_STAMP="$FRONTEND/npm-install.stamp"
 
 # ── Python ────────────────────────────────────────────────────────────────────
 PYTHON=$(command -v python3 2>/dev/null || command -v python 2>/dev/null || true)
-if [ -z "$PYTHON" ]; then
+if [ ! -x "$VENV/bin/python" ] && [ -z "$PYTHON" ]; then
   echo "ERROR: Python 3 not found. Install Python 3.11+ and try again."
   exit 1
 fi
@@ -34,7 +34,7 @@ md5() {
 }
 
 # ── Backend venv ──────────────────────────────────────────────────────────────
-if [ ! -d "$VENV" ]; then
+if [ ! -x "$VENV/bin/python" ]; then
   echo "Creating Python venv..."
   "$PYTHON" -m venv "$VENV"
 fi
@@ -44,7 +44,7 @@ SAVED_HASH=$(cat "$REQ_STAMP" 2>/dev/null || echo "")
 
 if [ "$CURRENT_HASH" != "$SAVED_HASH" ]; then
   echo "Installing backend dependencies..."
-  "$VENV/bin/pip" install -q -r "$REQ_FILE"
+  "$VENV/bin/python" -m pip install -q -r "$REQ_FILE"
   echo "$CURRENT_HASH" > "$REQ_STAMP"
 else
   echo "Backend dependencies up to date."
@@ -56,7 +56,7 @@ PKG_SAVED=$(cat "$PKG_STAMP" 2>/dev/null || echo "")
 
 if [ ! -d "$FRONTEND/node_modules" ] || [ "$PKG_HASH" != "$PKG_SAVED" ]; then
   echo "Installing frontend dependencies..."
-  (cd "$FRONTEND" && npm install --silent)
+  (cd "$FRONTEND" && npm ci --silent)
   echo "$PKG_HASH" > "$PKG_STAMP"
 else
   echo "Frontend dependencies up to date."
@@ -69,10 +69,10 @@ echo "  Frontend →  http://localhost:5173"
 echo "  API docs →  http://localhost:8000/docs"
 echo ""
 
-(cd "$BACKEND" && "$VENV/bin/uvicorn" app.main:app --reload --port 8000) &
+(cd "$BACKEND" && exec "$VENV/bin/python" -m uvicorn app.main:app --reload --port 8000) &
 BACKEND_PID=$!
 
-(cd "$FRONTEND" && npm run dev) &
+(cd "$FRONTEND" && exec npm run dev -- --strictPort) &
 FRONTEND_PID=$!
 
 trap "kill $BACKEND_PID $FRONTEND_PID 2>/dev/null; exit 0" INT TERM

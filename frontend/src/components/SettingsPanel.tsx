@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import { useStore } from '../store'
 
 function NumField({
@@ -6,12 +7,13 @@ function NumField({
   label: string; value: number; onChange: (v: number) => void
   min?: number; max?: number; step?: number; unit?: string
 }) {
+  const inputId = useId()
   return (
     <div>
-      <label className="label">{label}</label>
+      <label htmlFor={inputId} className="label">{label}</label>
       <div className="flex items-center gap-1">
         <input
-          type="number" className="input w-full" min={min} max={max} step={step ?? 1}
+          id={inputId} type="number" className="input w-full" min={min} max={max} step={step ?? 1}
           value={value}
           onChange={e => onChange(Number(e.target.value))}
         />
@@ -40,7 +42,7 @@ export function SettingsPanel() {
           <NumField label="Повторов" value={jobSettings.retry_count}
             onChange={v => setJobSettings({ retry_count: v })} min={0} max={5} />
           <NumField label="Размер пачки" value={jobSettings.batch_size}
-            onChange={v => setJobSettings({ batch_size: v })} min={1} />
+            onChange={v => setJobSettings({ batch_size: v })} min={0} />
           <NumField label="Пауза пачки" value={jobSettings.batch_pause}
             onChange={v => setJobSettings({ batch_pause: v })} min={0} step={0.5} unit="с" />
         </div>

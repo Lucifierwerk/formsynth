@@ -8,14 +8,10 @@ function Check-Command($name) {
 }
 
 # ── Python ────────────────────────────────────────────────────────────────────
-$pythonCmd = if (Check-Command "python") { "python" } `
+$pythonCmd = if (Check-Command "py") { "py" } `
+             elseif (Check-Command "python") { "python" } `
              elseif (Check-Command "python3") { "python3" } `
              else { $null }
-
-if (-not $pythonCmd) {
-    Write-Error "Python not found. Install Python 3.11+ and try again."
-    exit 1
-}
 
 # ── Node / npm ────────────────────────────────────────────────────────────────
 if (-not (Check-Command "npm")) {
@@ -24,15 +20,16 @@ if (-not (Check-Command "npm")) {
 }
 
 # ── Backend venv ──────────────────────────────────────────────────────────────
-$venv      = Join-Path $root "backend\venv"
-$pip       = Join-Path $venv "Scripts\pip.exe"
-$uvi       = Join-Path $venv "Scripts\uvicorn.exe"
+$venv      = Join-Path $root "backend\.venv"
+$venvPython = Join-Path $venv "Scripts\python.exe"
 $reqFile   = Join-Path $root "backend\requirements.txt"
 $stampFile = Join-Path $venv ".req_hash"
 
-if (-not (Test-Path $venv)) {
+if (-not (Test-Path $venvPython)) {
+    if (-not $pythonCmd) { throw 'Установите Python 3.11 или 3.12.' }
     Write-Host "Creating Python venv..." -ForegroundColor Cyan
     & $pythonCmd -m venv $venv
+    if ($LASTEXITCODE -ne 0) { throw 'Не удалось создать виртуальное окружение.' }
 }
 
 # pip install только если requirements.txt изменился
@@ -41,7 +38,8 @@ $savedHash   = if (Test-Path $stampFile) { Get-Content $stampFile -Raw } else { 
 
 if ($currentHash.Trim() -ne $savedHash.Trim()) {
     Write-Host "Installing backend dependencies..." -ForegroundColor Cyan
-    & $pip install -q -r $reqFile
+    & $venvPython -m pip install -q -r $reqFile
+    if ($LASTEXITCODE -ne 0) { throw 'Не удалось установить зависимости Python.' }
     $currentHash | Set-Content $stampFile
 } else {
     Write-Host "Backend dependencies up to date." -ForegroundColor DarkGray
@@ -49,8 +47,8 @@ if ($currentHash.Trim() -ne $savedHash.Trim()) {
 
 # ── Frontend deps ─────────────────────────────────────────────────────────────
 $nodeModules   = Join-Path $root "frontend\node_modules"
-$pkgFile       = Join-Path $root "frontend\package.json"
-$pkgStampFile  = Join-Path $root "frontend\.pkg_hash"
+$pkgFile       = Join-Path $root "frontend\package-lock.json"
+$pkgStampFile  = Join-Path $root "frontend\npm-install.stamp"
 
 $pkgHash       = (Get-FileHash $pkgFile -Algorithm MD5).Hash
 $pkgSavedHash  = if (Test-Path $pkgStampFile) { Get-Content $pkgStampFile -Raw } else { "" }
@@ -58,8 +56,12 @@ $pkgSavedHash  = if (Test-Path $pkgStampFile) { Get-Content $pkgStampFile -Raw }
 if (-not (Test-Path $nodeModules) -or ($pkgHash.Trim() -ne $pkgSavedHash.Trim())) {
     Write-Host "Installing frontend dependencies..." -ForegroundColor Cyan
     Push-Location (Join-Path $root "frontend")
-    npm install --silent
-    Pop-Location
+    try {
+        npm ci --silent
+        if ($LASTEXITCODE -ne 0) { throw 'Не удалось установить зависимости npm.' }
+    } finally {
+        Pop-Location
+    }
     $pkgHash | Set-Content $pkgStampFile
 } else {
     Write-Host "Frontend dependencies up to date." -ForegroundColor DarkGray
@@ -72,8 +74,8 @@ Write-Host "  Frontend →  http://localhost:5173" -ForegroundColor Cyan
 Write-Host "  API docs →  http://localhost:8000/docs" -ForegroundColor DarkGray
 Write-Host ""
 
-$backendArgs  = "-NoExit -Command `"& '$uvi' app.main:app --reload --port 8000`""
-$frontendArgs = "-NoExit -Command `"npm run dev`""
+$backendArgs  = "-NoExit -Command `"& '$venvPython' -m uvicorn app.main:app --reload --port 8000`""
+$frontendArgs = "-NoExit -Command `"npm run dev -- --strictPort`""
 
 Start-Process powershell -ArgumentList $backendArgs  -WorkingDirectory (Join-Path $root "backend")
 Start-Process powershell -ArgumentList $frontendArgs -WorkingDirectory (Join-Path $root "frontend")

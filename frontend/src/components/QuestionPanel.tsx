@@ -54,7 +54,7 @@ function OptionRow({ opt, onChange, isMulti }: {
       )}
       {hasNav && !excluded && (
         <span className="text-xs font-mono text-blue-400 shrink-0" title="Навигация к разделу">
-          → р.{(opt.go_to_page ?? 0) + 1}
+          {opt.go_to_page === -1 ? '→ отправка' : `→ разд. ${(opt.go_to_page ?? 0) + 1}`}
         </span>
       )}
       {isMulti && (
@@ -388,15 +388,18 @@ function QuestionCard({ q, allQuestions }: { q: Question; allQuestions: Question
 
   return (
     <div className={clsx('card animate-slide-up', dimmed ? 'opacity-50' : '')}>
-      <button
-        className="w-full flex items-center gap-3 text-left"
-        onClick={() => setExpanded(e => !e)}
-      >
-        {expanded ? <ChevronDown size={14} className="text-muted shrink-0" /> : <ChevronRight size={14} className="text-muted shrink-0" />}
-        <span className="flex-1 text-sm font-medium text-text line-clamp-1">{q.title}</span>
+      <div className="w-full flex items-center gap-3">
+        <button
+          className="flex-1 min-w-0 flex items-center gap-3 text-left"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(e => !e)}
+        >
+          {expanded ? <ChevronDown size={14} className="text-muted shrink-0" /> : <ChevronRight size={14} className="text-muted shrink-0" />}
+          <span className="text-sm font-medium text-text line-clamp-1">{q.title}</span>
+        </button>
         <button
           type="button"
-          onClick={(e) => { e.stopPropagation(); updateQuestion(q.id, { enabled: !q.enabled }) }}
+          onClick={() => updateQuestion(q.id, { enabled: !q.enabled })}
           className="shrink-0 text-muted hover:text-accent transition-colors"
           title={q.enabled ? 'Выключить вопрос' : 'Включить вопрос'}
         >
@@ -409,7 +412,7 @@ function QuestionCard({ q, allQuestions }: { q: Question; allQuestions: Question
         )}
         <span className={clsx('tag shrink-0', info.color)}>{info.label}</span>
         {q.required && <span className="tag bg-error/20 text-error shrink-0">обязательный</span>}
-      </button>
+      </div>
 
       {expanded && (
         <div className="mt-3 space-y-1">

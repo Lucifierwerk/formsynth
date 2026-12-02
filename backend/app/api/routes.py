@@ -9,9 +9,15 @@ from app.models.schemas import (
 )
 from app.parser.form_parser import parse_form, fetch_raw_nodes
 from app.jobs.job_manager import job_manager
+from app.testing import test_mode_enabled
 from app.websocket.ws_manager import ws_manager
 
 router = APIRouter()
+
+
+@router.get("/mode")
+async def mode():
+    return {"test_mode": test_mode_enabled()}
 
 
 # ─── Forms ────────────────────────────────────────────────────────────────────
@@ -39,6 +45,9 @@ async def debug_form(url: str):
 
 @router.post("/jobs/start", response_model=JobResponse)
 async def start_job(body: StartJobRequest):
+    is_demo = body.config.form_id == "demo" or body.config.url.strip() == "demo"
+    if is_demo and not test_mode_enabled():
+        raise HTTPException(400, "Для demo запустите сервер с FORMSYNTH_TEST_MODE=1")
     job = job_manager.create_job(body.config)
     job_manager.start_job(job.id)
     return JobResponse(job=job)
@@ -61,7 +70,9 @@ async def get_job(job_id: str):
 async def pause_job(job_id: str):
     if not job_manager.get_job(job_id):
         raise HTTPException(404, "Job not found")
-    job_manager.pause_job(job_id)
+    if not job_manager.pause_job(job_id):
+        raise HTTPException(409, "Задача сейчас не выполняется")
+    await job_manager.publish_status(job_id)
     return {"ok": True}
 
 
@@ -69,7 +80,9 @@ async def pause_job(job_id: str):
 async def resume_job(job_id: str):
     if not job_manager.get_job(job_id):
         raise HTTPException(404, "Job not found")
-    job_manager.resume_job(job_id)
+    if not job_manager.resume_job(job_id):
+        raise HTTPException(409, "Задача сейчас не на паузе")
+    await job_manager.publish_status(job_id)
     return {"ok": True}
 
 
@@ -77,7 +90,9 @@ async def resume_job(job_id: str):
 async def stop_job(job_id: str):
     if not job_manager.get_job(job_id):
         raise HTTPException(404, "Job not found")
-    job_manager.stop_job(job_id)
+    if not job_manager.stop_job(job_id):
+        raise HTTPException(409, "Задача уже завершена")
+    await job_manager.publish_status(job_id)
     return {"ok": True}
 
 
@@ -91,10 +106,20 @@ async def get_logs(job_id: str):
 
 @router.websocket("/ws/jobs/{job_id}/logs")
 async def ws_logs(job_id: str, websocket: WebSocket):
+    if not job_manager.get_job(job_id):
+        await websocket.close(code=1008)
+        return
     await ws_manager.connect(job_id, websocket)
     try:
+        await websocket.send_json({
+            "type": "snapshot",
+            "status": job_manager.job_progress(job_id),
+            "logs": await get_logs(job_id),
+        })
         while True:
             # keep alive — client can send ping
             await websocket.receive_text()
     except WebSocketDisconnect:
+        pass
+    finally:
         ws_manager.disconnect(job_id, websocket)

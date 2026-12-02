@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { ParsedForm, Question, Job, LogEntry, JobConfig } from '../types'
+import type { ParsedForm, Question, Job, LogEntry } from '../types'
 
 interface AppState {
   // URL & form
@@ -31,6 +31,7 @@ interface AppState {
   // Logs
   logs: LogEntry[]
   appendLog: (e: LogEntry) => void
+  setLogs: (logs: LogEntry[]) => void
   clearLogs: () => void
 
   // UI
@@ -42,7 +43,9 @@ interface AppState {
 
 export const useStore = create<AppState>((set) => ({
   url: '',
-  setUrl: (url) => set({ url }),
+  setUrl: (url) => set((state) => url.trim() === state.url.trim()
+    ? { url }
+    : { url, form: null, questions: [] }),
   form: null,
   setForm: (form) => set({ form, questions: form?.questions ?? [] }),
   questions: [],
@@ -72,6 +75,7 @@ export const useStore = create<AppState>((set) => ({
   logs: [],
   appendLog: (e) =>
     set((s) => ({ logs: [...s.logs.slice(-499), e] })),
+  setLogs: (logs) => set({ logs }),
   clearLogs: () => set({ logs: [] }),
 
   activeTab: 'config',

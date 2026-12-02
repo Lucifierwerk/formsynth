@@ -2,7 +2,7 @@ from __future__ import annotations
 from datetime import datetime
 from enum import Enum
 from typing import Any
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 import uuid
 
 
@@ -68,13 +68,19 @@ class JobConfig(BaseModel):
     form_id: str
     questions: list[Question]
     page_transitions: dict[str, int] = {}
-    total: int = 100
-    concurrency: int = 3
-    min_delay: float = 2.0
-    max_delay: float = 8.0
-    retry_count: int = 2
-    batch_size: int = 10
-    batch_pause: float = 5.0
+    total: int = Field(default=100, ge=1, le=10_000)
+    concurrency: int = Field(default=3, ge=1, le=10)
+    min_delay: float = Field(default=2.0, ge=0, allow_inf_nan=False)
+    max_delay: float = Field(default=8.0, ge=0, allow_inf_nan=False)
+    retry_count: int = Field(default=2, ge=0, le=5)
+    batch_size: int = Field(default=10, ge=0)
+    batch_pause: float = Field(default=5.0, ge=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def check_delay_range(self) -> JobConfig:
+        if self.min_delay > self.max_delay:
+            raise ValueError("min_delay must be less than or equal to max_delay")
+        return self
 
 
 class Job(BaseModel):

@@ -73,5 +73,8 @@ export interface LogEntry {
 }
 
 export type WSMessage =
-  | { type: 'log'; ts: string; level: string; message: string; job_id: string }
-  | { type: 'status'; status: string; progress: number; total: number; success_count: number; error_count: number }
+  | ({ type: 'log' } & LogEntry)
+  | ({ type: 'status' } & JobProgress)
+  | { type: 'snapshot'; status: JobProgress; logs: LogEntry[] }
+
+type JobProgress = Pick<Job, 'status' | 'progress' | 'total' | 'success_count' | 'error_count'>

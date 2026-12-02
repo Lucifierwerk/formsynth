@@ -10,10 +10,13 @@ branching (dropdown / radio) answers.
 from __future__ import annotations
 import json
 import re
+from pathlib import Path
+from urllib.parse import urlsplit
 from loguru import logger
 import aiohttp
 
 from app.models.schemas import ParsedForm, Question, Option
+from app.testing import test_mode_enabled
 
 # ── Question type codes inside FB_PUBLIC_LOAD_DATA_ ──────────────────────────
 _QTYPE_MAP = {
@@ -51,26 +54,30 @@ HEADERS = {
 
 # ── URL helpers ───────────────────────────────────────────────────────────────
 
+_FORM_PATH = re.compile(
+    r"(?P<base>/forms/(?:u/\d+/)?d/(?P<published>e/)?(?P<id>[A-Za-z0-9_-]+))"
+    r"(?:/(?:edit|viewform|formResponse))?/?"
+)
+
+
 def _normalise_url(url: str) -> str:
-    """Accept any Google Forms URL variant and return the viewform URL."""
-    url = url.strip()
-    if "/viewform" in url:
-        return url.split("?")[0]
-    url = re.sub(r"/formResponse.*$", "/viewform", url)
-    m = re.search(r"/forms/d/([^/]+)(?:/edit)?", url)
-    if m:
-        return f"https://docs.google.com/forms/d/e/{m.group(1)}/viewform"
-    return url
+    """Open the respondent view for a full link or follow a Google Forms short link."""
+    parts = urlsplit(url.strip())
+    if parts.scheme == "https":
+        if parts.netloc == "forms.gle" and re.fullmatch(r"/[A-Za-z0-9_-]+/?", parts.path):
+            return f"https://forms.gle{parts.path}"
+        if parts.netloc == "docs.google.com" and (match := _FORM_PATH.fullmatch(parts.path)):
+            return f"https://docs.google.com{match['base']}/viewform"
+    raise ValueError("Укажите HTTPS-ссылку на Google Forms")
 
 
 def _extract_form_id(url: str) -> str:
-    m = re.search(r"/forms/d/e/([^/]+)/", url)
-    if m:
-        return m.group(1)
-    m = re.search(r"/forms/d/([^/]+)/", url)
-    if m:
-        return m.group(1)
-    return "unknown"
+    parts = urlsplit(url)
+    if parts.scheme == "https" and parts.netloc == "docs.google.com":
+        match = _FORM_PATH.fullmatch(parts.path)
+        if match and match["published"]:
+            return match["id"]
+    raise ValueError("Публичная ссылка на форму не найдена. Проверьте доступ для респондентов.")
 
 
 def _extract_load_data_raw(html: str) -> list | None:
@@ -95,6 +102,31 @@ def _extract_load_data(html: str) -> list | None:
         except json.JSONDecodeError as exc:
             logger.warning(f"JSON decode error in FB_PUBLIC_LOAD_DATA_: {exc}")
     return None
+
+
+async def _load_form_data(url: str) -> tuple[str, list]:
+    if test_mode_enabled():
+        if url.strip() != "demo":
+            raise ValueError("В тестовом режиме введите demo вместо ссылки на Google Form")
+        form_id = "demo"
+        html = Path(__file__).with_name("demo_form.html").read_text(encoding="utf-8")
+    else:
+        if url.strip() == "demo":
+            raise ValueError("Для demo запустите сервер с FORMSYNTH_TEST_MODE=1")
+        view_url = _normalise_url(url)
+        async with aiohttp.ClientSession(headers=HEADERS) as session:
+            async with session.get(
+                view_url, allow_redirects=True, timeout=aiohttp.ClientTimeout(total=20),
+            ) as response:
+                if response.status != 200:
+                    raise ConnectionError(f"HTTP {response.status} for {view_url}")
+                form_id = _extract_form_id(str(response.url))
+                html = await response.text()
+
+    data = _extract_load_data(html)
+    if data is None:
+        raise ValueError("Не найдено FB_PUBLIC_LOAD_DATA_. Проверьте доступность формы по ссылке.")
+    return form_id, data
 
 
 # ── Navigation parsing ────────────────────────────────────────────────────────
@@ -201,11 +233,13 @@ def _parse_question_node(
 
         options: list[Option] = []
         entry_id = ""
+        required = False
 
         smap = section_id_to_page or {}
 
         for entry in entry_nodes:
             entry_id = str(entry[0])
+            required = len(entry) > 2 and entry[2] == 1
             option_list = entry[1] if len(entry) > 1 else []
             if isinstance(option_list, list):
                 for opt in option_list:
@@ -223,7 +257,7 @@ def _parse_question_node(
             title=title.strip(),
             description=description,
             qtype=qtype,
-            required=False,
+            required=required,
             options=options,
             page_index=page_index,
         )
@@ -244,15 +278,17 @@ def _parse_load_data(data: list, form_id: str) -> ParsedForm:
       Pass 2 — parse questions, assigning page_index and option navigation.
     """
     try:
-        form_info = data[1][8]
-        title: str = form_info[0] if form_info else "Untitled Form"
-        description: str | None = None
-        try:
-            description = data[1][8][2] or None
-        except Exception:
-            pass
+        form_info = data[1]
+        title_field = form_info[8] if len(form_info) > 8 else None
+        description = form_info[0] if isinstance(form_info[0], str) else None
+        if isinstance(title_field, list):
+            if not description and len(title_field) > 2 and isinstance(title_field[2], str):
+                description = title_field[2]
+            title_field = title_field[0] if title_field else None
+        if not isinstance(title_field, str) or not title_field.strip():
+            title_field = data[3] if len(data) > 3 and isinstance(data[3], str) else "Без названия"
 
-        raw_nodes: list = data[1][1]
+        raw_nodes: list = form_info[1]
 
         # ── Pass 1: build section_id → page_index and page transitions ─────
         section_id_to_page: dict[int, int] = {}
@@ -329,8 +365,8 @@ def _parse_load_data(data: list, form_id: str) -> ParsedForm:
 
         return ParsedForm(
             form_id=form_id,
-            title=str(title).strip(),
-            description=description,
+            title=title_field.strip(),
+            description=description or None,
             questions=questions,
             page_transitions=page_transitions,
         )
@@ -345,20 +381,7 @@ async def fetch_raw_nodes(url: str) -> dict:
     Download form HTML and return raw node data for debugging navigation.
     Shows all nodes with type, title, and raw option arrays.
     """
-    view_url = _normalise_url(url)
-    async with aiohttp.ClientSession(headers=HEADERS) as session:
-        async with session.get(
-            view_url, allow_redirects=True,
-            timeout=aiohttp.ClientTimeout(total=20),
-        ) as resp:
-            if resp.status != 200:
-                raise ConnectionError(f"HTTP {resp.status} for {view_url}")
-            html = await resp.text()
-
-    data = _extract_load_data(html)
-    if data is None:
-        raise ValueError("Could not find FB_PUBLIC_LOAD_DATA_")
-
+    _, data = await _load_form_data(url)
     raw_nodes = data[1][1]
 
     # Build section map first
@@ -400,26 +423,7 @@ async def fetch_raw_nodes(url: str) -> dict:
 
 async def parse_form(url: str) -> ParsedForm:
     """Download and parse a public Google Form. Returns ParsedForm."""
-    view_url = _normalise_url(url)
-    form_id  = _extract_form_id(view_url)
-    logger.info(f"Parsing form: {view_url}  (id={form_id})")
-
-    async with aiohttp.ClientSession(headers=HEADERS) as session:
-        async with session.get(
-            view_url, allow_redirects=True,
-            timeout=aiohttp.ClientTimeout(total=20),
-        ) as resp:
-            if resp.status != 200:
-                raise ConnectionError(f"HTTP {resp.status} for {view_url}")
-            html = await resp.text()
-
-    data = _extract_load_data(html)
-    if data is None:
-        raise ValueError(
-            "Could not find FB_PUBLIC_LOAD_DATA_ in page HTML. "
-            "Make sure the form is public (Anyone with the link can view)."
-        )
-
+    form_id, data = await _load_form_data(url)
     form = _parse_load_data(data, form_id)
     logger.success(f"Parsed '{form.title}' — {len(form.questions)} questions")
     return form

@@ -2,13 +2,13 @@
 Comprehensive tests for ResponseGenerator.
 Covers: single, multi, text, textarea question types;
 min/max_select constraints; exclusive options; weight=0 exclusion;
-profile biasing; edge cases.
+text packs, linked names and edge cases.
 """
 import pytest
 import random
 from collections import Counter
 from app.models.schemas import Question, Option, TextPoolItem, JobConfig, ParsedForm
-from app.generator.response_generator import ResponseGenerator
+from app.generator.response_generator import BUILT_IN_PACKS, ResponseGenerator
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
@@ -377,6 +377,16 @@ class TestEdgeCases:
 # ── Built-in packs & gender linking ───────────────────────────────────────────
 
 class TestPacksAndGender:
+    def test_detects_english_female_without_matching_male_suffix(self):
+        assert gen([])._detect_gender("Female") == "f"
+
+    def test_linked_name_uses_answer_from_later_question(self):
+        name = make_text("Имя", entry_id="501")
+        name.pack = "names_male"
+        name.linked_to_entry = "502"
+        gender = make_single("Пол", [make_option("Женский")], entry_id="502")
+        assert gen([name, gender]).generate_response()["entry.501"] in BUILT_IN_PACKS["names_female"]
+
     def test_builtin_pack_used_when_pool_empty(self):
         """Empty text_pool + pack='cities' → value from cities pack."""
         from app.generator.response_generator import BUILT_IN_PACKS

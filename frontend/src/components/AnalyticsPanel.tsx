@@ -13,10 +13,10 @@ export function AnalyticsPanel() {
 
   const questionStats = useMemo(() => {
     return questions
-      .filter(q => q.options.length > 0)
+      .filter(q => q.enabled && q.options.length > 0)
       .map(q => {
-        const total = Math.max(successCount, 1)
-        const enabledOpts = q.options.filter(o => o.enabled)
+        const total = successCount
+        const enabledOpts = q.options.filter(o => o.enabled && o.weight > 0)
         const totalW = enabledOpts.reduce((s, o) => s + o.weight, 0) || 1
         const data = enabledOpts.map(o => ({
           name: o.value.length > 22 ? o.value.slice(0, 22) + '…' : o.value,
@@ -38,7 +38,7 @@ export function AnalyticsPanel() {
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-3 gap-3">
-        <Stat label="Отправлено" value={activeJob?.success_count ?? 0} color="text-accent" />
+        <Stat label="Успешно" value={activeJob?.success_count ?? 0} color="text-accent" />
         <Stat label="Ошибки" value={activeJob?.error_count ?? 0} color="text-error" />
         <Stat label="Прогресс" value={`${activeJob?.total ? Math.round((activeJob.progress / activeJob.total) * 100) : 0}%`} color="text-text" />
       </div>

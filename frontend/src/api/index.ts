@@ -2,16 +2,31 @@ import type { ParsedForm, Job, LogEntry, JobConfig } from '../types'
 
 const BASE = '/api'
 
+export class ApiError extends Error {
+  constructor(public readonly status: number, message: string) {
+    super(message)
+  }
+}
+
 async function req<T>(path: string, opts?: RequestInit): Promise<T> {
   const res = await fetch(BASE + path, {
     headers: { 'Content-Type': 'application/json' },
     ...opts,
   })
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  if (!res.ok) {
+    const body = await res.json().catch(() => null)
+    const detail = body?.detail
+    const message = Array.isArray(detail)
+      ? detail.map(issue => `${issue.loc?.slice(-1)[0] ?? 'config'} — ${issue.msg}`).join('\n')
+      : detail
+    throw new ApiError(res.status, typeof message === 'string' ? message : `HTTP ${res.status}`)
+  }
   return res.json()
 }
 
 export const api = {
+  getMode: () => req<{ test_mode: boolean }>('/mode'),
+
   parseForm: (url: string) =>
     req<{ success: boolean; form?: ParsedForm; error?: string }>('/forms/parse', {
       method: 'POST',

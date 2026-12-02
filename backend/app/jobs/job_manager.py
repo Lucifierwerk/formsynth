@@ -4,15 +4,16 @@ Runs submission jobs as asyncio tasks with full lifecycle control.
 """
 from __future__ import annotations
 import asyncio
+import json
 import random
 from datetime import datetime
 from typing import Optional
-from loguru import logger
-
 from app.models.schemas import Job, JobConfig, JobStatus
-S = JobStatus
 from app.generator.response_generator import ResponseGenerator
 from app.sender.form_sender import submit_response
+from app.testing import test_mode_enabled
+
+S = JobStatus
 
 # ─── Simple log store ─────────────────────────────────────────────────────────
 
@@ -44,7 +45,7 @@ class JobManager:
         self._jobs: dict[str, Job] = {}
         self._tasks: dict[str, asyncio.Task] = {}
         self._pause_events: dict[str, asyncio.Event] = {}
-        self._cancel_flags: dict[str, bool] = {}
+        self._cancel_events: dict[str, asyncio.Event] = {}
         self.logs: LogStore = LogStore()
         # WebSocket broadcast callback injected from ws_manager
         self._broadcast_cb = None
@@ -59,7 +60,7 @@ class JobManager:
         self._jobs[job.id] = job
         self._pause_events[job.id] = asyncio.Event()
         self._pause_events[job.id].set()  # not paused initially
-        self._cancel_flags[job.id] = False
+        self._cancel_events[job.id] = asyncio.Event()
         return job
 
     def get_job(self, job_id: str) -> Optional[Job]:
@@ -77,23 +78,30 @@ class JobManager:
         task = asyncio.create_task(self._run(job_id))
         self._tasks[job_id] = task
 
-    def pause_job(self, job_id: str) -> None:
-        if job_id in self._pause_events:
-            self._pause_events[job_id].clear()
-            if job_id in self._jobs:
-                self._jobs[job_id].status = S.PAUSED
+    def pause_job(self, job_id: str) -> bool:
+        job = self._jobs.get(job_id)
+        if not job or job.status != S.RUNNING:
+            return False
+        self._pause_events[job_id].clear()
+        job.status = S.PAUSED
+        return True
 
-    def resume_job(self, job_id: str) -> None:
-        if job_id in self._pause_events:
-            self._pause_events[job_id].set()
-            if job_id in self._jobs:
-                self._jobs[job_id].status = S.RUNNING
+    def resume_job(self, job_id: str) -> bool:
+        job = self._jobs.get(job_id)
+        if not job or job.status != S.PAUSED:
+            return False
+        self._pause_events[job_id].set()
+        job.status = S.RUNNING
+        return True
 
-    def stop_job(self, job_id: str) -> None:
-        self._cancel_flags[job_id] = True
-        self.resume_job(job_id)  # unblock if paused
-        if job_id in self._jobs:
-            self._jobs[job_id].status = S.CANCELLED
+    def stop_job(self, job_id: str) -> bool:
+        job = self._jobs.get(job_id)
+        if not job or job.status not in (S.RUNNING, S.PAUSED):
+            return False
+        self._cancel_events[job_id].set()
+        self._pause_events[job_id].set()
+        job.status = S.CANCELLED
+        return True
 
     # ── Internal runner ───────────────────────────────────────────────────────
 
@@ -102,87 +110,102 @@ class JobManager:
         if self._broadcast_cb:
             await self._broadcast_cb(job_id, {"type": "log", **entry})
 
-    async def _broadcast_status(self, job_id: str) -> None:
-        job = self._jobs.get(job_id)
-        if job and self._broadcast_cb:
-            await self._broadcast_cb(job_id, {
-                "type": "status",
-                "status": job.status,
-                "progress": job.progress,
-                "total": job.total,
-                "success_count": job.success_count,
-                "error_count": job.error_count,
-            })
+    def job_progress(self, job_id: str) -> dict:
+        job = self._jobs[job_id]
+        return {
+            "status": job.status,
+            "progress": job.progress,
+            "total": job.total,
+            "success_count": job.success_count,
+            "error_count": job.error_count,
+        }
+
+    async def publish_status(self, job_id: str) -> None:
+        if self._broadcast_cb:
+            await self._broadcast_cb(job_id, {"type": "status", **self.job_progress(job_id)})
 
     async def _run(self, job_id: str) -> None:
         job = self._jobs[job_id]
         cfg = job.config
         gen = ResponseGenerator(cfg)
         submit_url = f"https://docs.google.com/forms/d/e/{cfg.form_id}/formResponse"
-
-        await self._log(job_id, "INFO", f"Job started — {cfg.total} responses, concurrency={cfg.concurrency}")
-
+        demo = test_mode_enabled()
+        ready = self._pause_events[job_id]
+        cancelled = self._cancel_events[job_id]
         sem = asyncio.Semaphore(cfg.concurrency)
 
-        async def _send_one(idx: int) -> None:
-            # Wait for resume before competing for a semaphore slot
-            await self._pause_events[job_id].wait()
-            if self._cancel_flags.get(job_id):
+        async def wait_delay(delay: float) -> None:
+            if delay <= 0 or cancelled.is_set():
                 return
+            try:
+                await asyncio.wait_for(cancelled.wait(), timeout=delay)
+            except TimeoutError:
+                pass
 
+        async def _send_one(idx: int) -> None:
             async with sem:
-                # Re-check after acquiring the slot (could be cancelled while waiting)
-                await self._pause_events[job_id].wait()
-                if self._cancel_flags.get(job_id):
+                await ready.wait()
+                if cancelled.is_set():
                     return
 
                 payload = gen.generate_response()
-                await self._log(job_id, "INFO", f"Отправка ответа #{idx + 1}/{cfg.total}")
+                if demo:
+                    await self._log(job_id, "SUCCESS", f"Тестовый ответ #{idx + 1}: "
+                                    f"{json.dumps(payload, ensure_ascii=False)}")
+                    ok = True
+                else:
+                    await self._log(job_id, "INFO", f"Отправка ответа #{idx + 1}/{cfg.total}")
 
-                async def log_cb(level: str, msg: str) -> None:
-                    await self._log(job_id, level, msg)
+                    async def log_cb(level: str, msg: str) -> None:
+                        await self._log(job_id, level, msg)
 
-                # submit_response creates its own session per response
-                # → clean cookie jar, no state bleed between concurrent requests
-                ok = await submit_response(
-                    submit_url,
-                    payload,
-                    questions=cfg.questions,
-                    page_transitions=cfg.page_transitions or None,
-                    retry_count=cfg.retry_count,
-                    index=idx + 1,
-                    log_cb=log_cb,
-                )
+                    ok = await submit_response(
+                        submit_url,
+                        payload,
+                        questions=cfg.questions,
+                        page_transitions=cfg.page_transitions or None,
+                        retry_count=cfg.retry_count,
+                        index=idx + 1,
+                        log_cb=log_cb,
+                    )
                 if ok:
                     job.success_count += 1
                 else:
                     job.error_count += 1
                 job.progress += 1
-                await self._broadcast_status(job_id)
+                await self.publish_status(job_id)
+                await wait_delay(random.uniform(cfg.min_delay, cfg.max_delay))
 
-                # Delay between requests
-                delay = random.uniform(cfg.min_delay, cfg.max_delay)
-                await asyncio.sleep(delay)
+        try:
+            mode = "Тестовый запуск" if demo else "Задача запущена"
+            await self._log(job_id, "INFO", f"{mode} — {cfg.total} ответов, параллельность {cfg.concurrency}")
+            batch_size = cfg.batch_size or cfg.total
+            for start in range(0, cfg.total, batch_size):
+                if cancelled.is_set():
+                    break
+                end = min(start + batch_size, cfg.total)
+                async with asyncio.TaskGroup() as batch:
+                    for i in range(start, end):
+                        batch.create_task(_send_one(i))
+                if end < cfg.total and not cancelled.is_set():
+                    await self._log(job_id, "INFO", f"Пауза {cfg.batch_pause} с после {end} ответов")
+                    await wait_delay(cfg.batch_pause)
 
-                # Batch pause
-                if cfg.batch_size > 0 and (idx + 1) % cfg.batch_size == 0:
-                    await self._log(job_id, "INFO",
-                        f"Пауза между пачками {cfg.batch_pause}s после {idx + 1} ответов")
-                    await asyncio.sleep(cfg.batch_pause)
-
-        tasks = [_send_one(i) for i in range(cfg.total)]
-        await asyncio.gather(*tasks)
-
-        if self._cancel_flags.get(job_id):
-            job.status = S.CANCELLED
-            await self._log(job_id, "WARNING", "Job cancelled by user")
-        else:
-            job.status = S.COMPLETED
-            await self._log(job_id, "SUCCESS",
-                f"Job completed — ✓ {job.success_count} sent, ✗ {job.error_count} failed")
-
-        job.finished_at = datetime.utcnow()
-        await self._broadcast_status(job_id)
+            if cancelled.is_set():
+                await self._log(job_id, "WARNING", "Задача отменена пользователем")
+            else:
+                job.status = S.COMPLETED
+                await self._log(job_id, "SUCCESS", f"Задача завершена — ✓ {job.success_count}, ✗ {job.error_count}")
+        except Exception as exc:
+            if not cancelled.is_set():
+                job.status = S.FAILED
+            await self._log(job_id, "ERROR", f"Ошибка задачи: {exc!r}")
+        finally:
+            job.finished_at = datetime.utcnow()
+            await self.publish_status(job_id)
+            self._pause_events.pop(job_id, None)
+            self._cancel_events.pop(job_id, None)
+            self._tasks.pop(job_id, None)
 
 
 # Singleton

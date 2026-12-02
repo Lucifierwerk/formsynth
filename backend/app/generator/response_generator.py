@@ -157,8 +157,8 @@ BUILT_IN_PACKS: dict[str, list[str]] = {
 }
 
 # Gender keywords for auto-detection from linked question value
-_GENDER_M_KEYWORDS = ("мужск", "мужчин", " м ", "male", "муж")
-_GENDER_F_KEYWORDS = ("женск", "женщин", " ж ", "female", "жен")
+_GENDER_M_KEYWORDS = ("мужск", "мужчин", "муж")
+_GENDER_F_KEYWORDS = ("женск", "женщин", "жен")
 
 
 # ─── Core generator ───────────────────────────────────────────────────────────
@@ -237,10 +237,10 @@ class ResponseGenerator:
 
     def _detect_gender(self, value: str) -> str:
         """Return 'm', 'f', or 'any' based on a gender question answer value."""
-        v = value.lower()
-        if any(k in v for k in _GENDER_M_KEYWORDS):
+        v = value.strip().casefold()
+        if v in {"m", "м", "male", "man"} or any(k in v for k in _GENDER_M_KEYWORDS):
             return "m"
-        if any(k in v for k in _GENDER_F_KEYWORDS):
+        if v in {"f", "ж", "female", "woman"} or any(k in v for k in _GENDER_F_KEYWORDS):
             return "f"
         return "any"
 
@@ -286,7 +286,10 @@ class ResponseGenerator:
         payload: dict[str, Any] = {}
         context: dict[str, str] = {}  # tracks single-answer values for gender linking
 
-        for q in self.questions:
+        # Generate the single-choice answers first so linked text can use an
+        # answer even when its source question appears later in the form.
+        ordered_questions = sorted(self.questions, key=lambda q: q.qtype != "single")
+        for q in ordered_questions:
             if getattr(q, "enabled", True) is False:
                 continue
             if not q.entry_id:
@@ -300,7 +303,6 @@ class ResponseGenerator:
                     else:
                         val = self._generate_text(q, context)
                     payload[f"entry.{q.entry_id}"] = val
-                    context[f"entry.{q.entry_id}"] = val
                 elif q.qtype == "single":
                     raw_weights = self._option_weights(q)
                     enabled_options = [o for o in q.options if o.enabled]
