@@ -32,6 +32,8 @@ class Question(BaseModel):
     required: bool = False
     enabled: bool = True
     options: list[Option] = []
+    # For single choice, omit values already selected in the linked checkbox question.
+    exclude_selected_from: str | None = None  # source entry_id
     # checkbox-specific
     min_select: int = 1
     max_select: int = 3
@@ -80,6 +82,36 @@ class JobConfig(BaseModel):
     def check_delay_range(self) -> JobConfig:
         if self.min_delay > self.max_delay:
             raise ValueError("min_delay must be less than or equal to max_delay")
+        return self
+
+    @model_validator(mode="after")
+    def check_choice_exclusions(self) -> JobConfig:
+        questions_by_entry = {question.entry_id: question for question in self.questions}
+        for question in self.questions:
+            if not question.exclude_selected_from:
+                continue
+            source = questions_by_entry.get(question.exclude_selected_from)
+            if question.qtype != "single" or source is None or source.qtype != "multi":
+                raise ValueError(
+                    f"{question.title}: exclude_selected_from needs a single choice and an existing checkbox question"
+                )
+            if question.page_index != source.page_index:
+                raise ValueError(f"{question.title}: linked questions must share the same section")
+            for linked in (question, source):
+                unique_values = {opt.value for opt in linked.options}
+                if len(unique_values) != len(linked.options) or any(opt.weight < 0 for opt in linked.options):
+                    raise ValueError(f"{linked.title}: linked questions need unique options and non-negative weights")
+            if not (question.enabled and question.required):
+                continue
+
+            candidates = {opt.value for opt in question.options if opt.enabled and opt.weight > 0}
+            source_options = [opt for opt in source.options if opt.enabled and opt.weight > 0] if source.enabled else []
+            regular = {opt.value for opt in source_options if not opt.exclusive}
+            solo = {opt.value for opt in source_options if opt.exclusive}
+            max_count = max(1, source.min_select, source.max_select)
+            if (not candidates or (candidates <= regular and len(candidates) <= max_count)
+                    or (len(candidates) == 1 and candidates <= solo)):
+                raise ValueError(f"{question.title}: linked exclusions can leave no answer for this required question")
         return self
 
 

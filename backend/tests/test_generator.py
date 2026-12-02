@@ -265,6 +265,63 @@ class TestText:
 # ── Full generate_response payload ────────────────────────────────────────────
 
 class TestGenerateResponse:
+    def test_single_choice_excludes_values_selected_in_linked_checkbox_question(self, monkeypatch):
+        monkeypatch.setattr(random, "choices", lambda population, **kwargs: [population[0]])
+        most = make_multi("Most important", [make_option("A"), make_option("B")],
+                          min_s=2, max_s=2)
+        least = make_single("Least important", [make_option("A"), make_option("B"), make_option("C")])
+        cfg = make_config([least, most]).model_dump()
+        cfg["questions"][0]["exclude_selected_from"] = most.entry_id
+
+        payload = ResponseGenerator(JobConfig.model_validate(cfg)).generate_response()
+
+        assert set(payload[f"entry.{most.entry_id}"]) == {"A", "B"}
+        assert payload[f"entry.{least.entry_id}"] == "C"
+
+    def test_required_linked_question_rejects_config_that_can_exclude_all_options(self):
+        most = make_multi("Most important", [make_option("A"), make_option("B")],
+                          min_s=2, max_s=2)
+        least = make_single("Least important", [make_option("A"), make_option("B")])
+        least.required = True
+        cfg = make_config([least, most]).model_dump()
+        cfg["questions"][0]["exclude_selected_from"] = most.entry_id
+
+        with pytest.raises(ValueError, match="leave no answer"):
+            JobConfig.model_validate(cfg)
+
+    def test_linked_question_requires_checkbox_source_in_config(self):
+        least = make_single("Least important", [make_option("A")])
+        cfg = make_config([least]).model_dump()
+        cfg["questions"][0]["exclude_selected_from"] = "missing"
+
+        with pytest.raises(ValueError, match="existing checkbox question"):
+            JobConfig.model_validate(cfg)
+
+    def test_linked_questions_must_share_a_form_section(self):
+        most = make_multi("Most important", [make_option("A")])
+        least = make_single("Least important", [make_option("B")])
+        most.page_index = 1
+        least.page_index = 2
+        cfg = make_config([most, least]).model_dump()
+        cfg["questions"][1]["exclude_selected_from"] = most.entry_id
+
+        with pytest.raises(ValueError, match="same section"):
+            JobConfig.model_validate(cfg)
+
+    @pytest.mark.parametrize("options", [
+        [make_option("A", weight=-1)],
+        [make_option("X", weight=0), make_option("X", exclusive=True)],
+    ])
+    def test_linked_question_rejects_ambiguous_source_weights(self, options):
+        most = make_multi("Most important", options)
+        least = make_single("Least important", [make_option("A"), make_option("B")])
+        least.required = True
+        cfg = make_config([least, most]).model_dump()
+        cfg["questions"][0]["exclude_selected_from"] = most.entry_id
+
+        with pytest.raises(ValueError, match="unique options and non-negative weights"):
+            JobConfig.model_validate(cfg)
+
     def test_all_qtypes_present_in_payload(self):
         questions = [
             make_single("Пол", [make_option("М"), make_option("Ж")], entry_id="1"),

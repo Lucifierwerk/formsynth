@@ -22,6 +22,7 @@ export interface Question {
   required: boolean
   enabled: boolean
   options: Option[]
+  exclude_selected_from?: string | null // entry_id of the checkbox question to exclude
   min_select: number
   max_select: number
   text_pool: TextPoolItem[]

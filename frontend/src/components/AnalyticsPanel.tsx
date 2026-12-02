@@ -62,7 +62,11 @@ export function AnalyticsPanel() {
               </Bar>
             </BarChart>
           </ResponsiveContainer>
-          <p className="text-xs text-muted font-mono mt-1">расчётное распределение · {successCount} ответов</p>
+          <p className="text-xs text-muted font-mono mt-1">
+            {question.exclude_selected_from
+              ? 'Распределение исходных весов без учёта исключений'
+              : `расчётное распределение · ${successCount} ответов`}
+          </p>
         </div>
       ))}
     </div>

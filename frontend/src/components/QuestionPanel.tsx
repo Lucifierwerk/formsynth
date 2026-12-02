@@ -380,6 +380,9 @@ function QuestionCard({ q, allQuestions }: { q: Question; allQuestions: Question
   const isText = q.qtype === 'text' || q.qtype === 'textarea'
   const hasEmptyPool = isText && q.text_pool.length === 0 && !q.pack
   const dimmed = !q.enabled
+  const exclusionSource = q.exclude_selected_from
+    ? allQuestions.find(source => source.entry_id === q.exclude_selected_from)
+    : undefined
 
   function updateOption(idx: number, patch: Partial<Option>) {
     const options = q.options.map((o, i) => i === idx ? { ...o, ...patch } : o)
@@ -416,6 +419,9 @@ function QuestionCard({ q, allQuestions }: { q: Question; allQuestions: Question
 
       {expanded && (
         <div className="mt-3 space-y-1">
+          {exclusionSource && (
+            <p className="px-2 text-xs text-muted">Исключаются варианты, выбранные в вопросе «{exclusionSource.title}».</p>
+          )}
           {(q.qtype === 'single' || q.qtype === 'multi') && q.options.length > 0 && (
             <>
               <div className="flex items-center justify-between px-2 mb-2">

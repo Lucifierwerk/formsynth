@@ -286,9 +286,17 @@ class ResponseGenerator:
         payload: dict[str, Any] = {}
         context: dict[str, str] = {}  # tracks single-answer values for gender linking
 
-        # Generate the single-choice answers first so linked text can use an
-        # answer even when its source question appears later in the form.
-        ordered_questions = sorted(self.questions, key=lambda q: q.qtype != "single")
+        exclusion_sources = {q.exclude_selected_from for q in self.questions if q.exclude_selected_from}
+
+        def generation_order(question: Question) -> int:
+            if question.qtype == "single":
+                return 2 if question.exclude_selected_from else 0
+            if question.entry_id in exclusion_sources:
+                return 1
+            return 3
+
+        # Generate dependency sources before their consumers, including gender-linked text.
+        ordered_questions = sorted(self.questions, key=generation_order)
         for q in ordered_questions:
             if getattr(q, "enabled", True) is False:
                 continue
@@ -304,6 +312,9 @@ class ResponseGenerator:
                         val = self._generate_text(q, context)
                     payload[f"entry.{q.entry_id}"] = val
                 elif q.qtype == "single":
+                    if q.exclude_selected_from:
+                        selected = set(payload.get(f"entry.{q.exclude_selected_from}", []))
+                        q = q.model_copy(update={"options": [o for o in q.options if o.value not in selected]})
                     raw_weights = self._option_weights(q)
                     enabled_options = [o for o in q.options if o.enabled]
                     if not enabled_options or all(w == 0 for w in raw_weights):
