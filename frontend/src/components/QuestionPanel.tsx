@@ -465,7 +465,7 @@ export function QuestionPanel() {
     return (
       <div className="flex flex-col items-center justify-center h-64 text-muted text-sm gap-2">
         <span className="text-3xl opacity-20">⟳</span>
-        <p>Вставьте ссылку на форму Google и нажмите «Парсить»</p>
+        <p>Введите ссылку на Google Forms или Яндекс Формы и нажмите «Парсить»</p>
       </div>
     )
   }
@@ -490,6 +490,11 @@ export function QuestionPanel() {
       <div className="flex items-center justify-between mb-4">
         <div>
           <h2 className="font-semibold text-text">{form.title}</h2>
+          {form.provider === 'yandex' && (
+            <p className="text-xs text-muted mt-0.5">
+              {form.can_submit === false ? 'Яндекс Формы · Генерация в журнал без отправки' : 'Яндекс Формы'}
+            </p>
+          )}
           <p className="text-xs text-muted font-mono mt-0.5">
             {questions.length} вопр.
             {isMultiPage && ` · ${sortedPages.length} разделов`}

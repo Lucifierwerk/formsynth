@@ -10,7 +10,9 @@ from datetime import datetime
 from typing import Optional
 from app.models.schemas import Job, JobConfig, JobStatus
 from app.generator.response_generator import ResponseGenerator
+from app.parser.yandex_parser import DEMO_YANDEX, YandexLink
 from app.sender.form_sender import submit_response
+from app.sender.yandex_sender import build_payload, submit_yandex_response
 from app.testing import test_mode_enabled
 
 S = JobStatus
@@ -71,11 +73,11 @@ class JobManager:
 
     # ── Commands ─────────────────────────────────────────────────────────────
 
-    def start_job(self, job_id: str) -> None:
+    def start_job(self, job_id: str, *, yandex: YandexLink | None = None) -> None:
         job = self._jobs[job_id]
         job.status = S.RUNNING
         job.started_at = datetime.utcnow()
-        task = asyncio.create_task(self._run(job_id))
+        task = asyncio.create_task(self._run(job_id, yandex))
         self._tasks[job_id] = task
 
     def pause_job(self, job_id: str) -> bool:
@@ -124,12 +126,14 @@ class JobManager:
         if self._broadcast_cb:
             await self._broadcast_cb(job_id, {"type": "status", **self.job_progress(job_id)})
 
-    async def _run(self, job_id: str) -> None:
+    async def _run(self, job_id: str, yandex: YandexLink | None) -> None:
         job = self._jobs[job_id]
         cfg = job.config
         gen = ResponseGenerator(cfg)
         submit_url = f"https://docs.google.com/forms/d/e/{cfg.form_id}/formResponse"
         demo = test_mode_enabled()
+        local_yandex = yandex is not None and not yandex.can_submit
+        use_yandex_payload = yandex is not None or cfg.url.strip() == DEMO_YANDEX
         ready = self._pause_events[job_id]
         cancelled = self._cancel_events[job_id]
         sem = asyncio.Semaphore(cfg.concurrency)
@@ -142,32 +146,42 @@ class JobManager:
             except TimeoutError:
                 pass
 
+        async def submit(payload: dict, index: int) -> bool:
+            if use_yandex_payload:
+                try:
+                    payload = build_payload(payload, cfg.questions)
+                except ValueError as exc:
+                    await self._log(job_id, "ERROR", f"Ответ #{index}: {exc}")
+                    return False
+            if demo or local_yandex:
+                label = "Тестовый ответ" if demo else "Локальный ответ"
+                await self._log(job_id, "SUCCESS", f"{label} #{index}: {json.dumps(payload, ensure_ascii=False)}")
+                return True
+
+            await self._log(job_id, "INFO", f"Отправка ответа #{index}/{cfg.total}")
+
+            async def log_cb(level: str, msg: str) -> None:
+                await self._log(job_id, level, msg)
+
+            if yandex:
+                return await submit_yandex_response(yandex.form_id, payload, index=index, log_cb=log_cb)
+            return await submit_response(
+                submit_url,
+                payload,
+                questions=cfg.questions,
+                page_transitions=cfg.page_transitions or None,
+                retry_count=cfg.retry_count,
+                index=index,
+                log_cb=log_cb,
+            )
+
         async def _send_one(idx: int) -> None:
             async with sem:
                 await ready.wait()
                 if cancelled.is_set():
                     return
 
-                payload = gen.generate_response()
-                if demo:
-                    await self._log(job_id, "SUCCESS", f"Тестовый ответ #{idx + 1}: "
-                                    f"{json.dumps(payload, ensure_ascii=False)}")
-                    ok = True
-                else:
-                    await self._log(job_id, "INFO", f"Отправка ответа #{idx + 1}/{cfg.total}")
-
-                    async def log_cb(level: str, msg: str) -> None:
-                        await self._log(job_id, level, msg)
-
-                    ok = await submit_response(
-                        submit_url,
-                        payload,
-                        questions=cfg.questions,
-                        page_transitions=cfg.page_transitions or None,
-                        retry_count=cfg.retry_count,
-                        index=idx + 1,
-                        log_cb=log_cb,
-                    )
+                ok = await submit(gen.generate_response(), idx + 1)
                 if ok:
                     job.success_count += 1
                 else:
@@ -178,6 +192,8 @@ class JobManager:
 
         try:
             mode = "Тестовый запуск" if demo else "Задача запущена"
+            if local_yandex and not demo:
+                mode = "Локальная генерация для личной Яндекс Формы"
             await self._log(job_id, "INFO", f"{mode} — {cfg.total} ответов, параллельность {cfg.concurrency}")
             batch_size = cfg.batch_size or cfg.total
             for start in range(0, cfg.total, batch_size):

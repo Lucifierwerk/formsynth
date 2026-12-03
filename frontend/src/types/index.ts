@@ -1,5 +1,6 @@
 export interface Option {
   value: string
+  provider_value?: string | null
   weight: number
   enabled: boolean
   exclusive: boolean  // if chosen in multi, excludes all other options
@@ -22,6 +23,8 @@ export interface Question {
   required: boolean
   enabled: boolean
   options: Option[]
+  yandex_boolean?: boolean
+  yandex_matrix_row?: { question_id: string; row_id: string; title: string } | null
   exclude_selected_from?: string | null // entry_id of the checkbox question to exclude
   min_select: number
   max_select: number
@@ -33,6 +36,8 @@ export interface Question {
 
 export interface ParsedForm {
   form_id: string
+  provider?: 'google' | 'yandex'
+  can_submit?: boolean
   title: string
   description?: string
   questions: Question[]

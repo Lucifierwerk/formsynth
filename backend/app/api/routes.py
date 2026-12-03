@@ -7,7 +7,8 @@ from app.models.schemas import (
     StartJobRequest, JobResponse,
     Job,
 )
-from app.parser.form_parser import parse_form, fetch_raw_nodes
+from app.parser.form_parser import parse_form, fetch_raw_nodes, validate_google_job_url
+from app.parser.yandex_parser import DEMO_YANDEX, parse_yandex_link
 from app.jobs.job_manager import job_manager
 from app.testing import test_mode_enabled
 from app.websocket.ws_manager import ws_manager
@@ -23,7 +24,7 @@ async def mode():
 # ─── Forms ────────────────────────────────────────────────────────────────────
 
 @router.post("/forms/parse", response_model=ParseResponse)
-async def parse_google_form(body: ParseRequest):
+async def parse_survey_form(body: ParseRequest):
     try:
         form = await parse_form(body.url)
         return ParseResponse(success=True, form=form)
@@ -34,7 +35,7 @@ async def parse_google_form(body: ParseRequest):
 
 @router.get("/forms/debug")
 async def debug_form(url: str):
-    """Return raw FB_PUBLIC_LOAD_DATA_ node structure for debugging navigation."""
+    """Return provider data for diagnosing questions and page navigation."""
     try:
         return await fetch_raw_nodes(url)
     except Exception as exc:
@@ -45,11 +46,20 @@ async def debug_form(url: str):
 
 @router.post("/jobs/start", response_model=JobResponse)
 async def start_job(body: StartJobRequest):
-    is_demo = body.config.form_id == "demo" or body.config.url.strip() == "demo"
-    if is_demo and not test_mode_enabled():
-        raise HTTPException(400, "Для demo запустите сервер с FORMSYNTH_TEST_MODE=1")
-    job = job_manager.create_job(body.config)
-    job_manager.start_job(job.id)
+    config = body.config
+    url = config.url.strip()
+    if {config.form_id, url} & {"demo", DEMO_YANDEX} and not test_mode_enabled():
+        raise HTTPException(400, "Для demo и demo-yandex запустите сервер с FORMSYNTH_TEST_MODE=1")
+    try:
+        yandex = parse_yandex_link(url)
+        if yandex and yandex.form_id != config.form_id:
+            raise ValueError("ID Яндекс Формы не совпадает со ссылкой. Разберите форму заново.")
+        if not yandex and not test_mode_enabled():
+            validate_google_job_url(url, config.form_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    job = job_manager.create_job(config)
+    job_manager.start_job(job.id, yandex=yandex)
     return JobResponse(job=job)
 
 

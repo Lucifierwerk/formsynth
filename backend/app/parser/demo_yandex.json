@@ -1,0 +1,43 @@
+{
+  "name": "Учебная Яндекс Форма",
+  "iframe": false,
+  "pages": [
+    {
+      "items": [
+        {"type": "comment", "label": "Образец для локального тестирования"},
+        {
+          "id": "id-participation",
+          "type": "enum",
+          "widget": "radio",
+          "label": "Участвовать в занятии?",
+          "validations": [{"type": "required"}],
+          "items": [{"id": "yes", "label": "Да"}, {"id": "no", "label": "Нет"}]
+        },
+        {
+          "id": "id-interests",
+          "type": "enum",
+          "widget": "checkbox",
+          "label": "Интересы",
+          "items": [
+            {"id": "python", "label": "Python"},
+            {"id": "robotics", "label": "Робототехника"},
+            {"id": "design", "label": "Дизайн"}
+          ]
+        }
+      ]
+    },
+    {
+      "items": [
+        {
+          "id": "id-schedule",
+          "type": "enum",
+          "widget": "dropdown",
+          "label": "Удобное время",
+          "items": [{"id": "morning", "label": "Утро"}, {"id": "evening", "label": "Вечер"}]
+        },
+        {"id": "id-name", "type": "string", "label": "Имя", "multiline": false},
+        {"id": "id-note", "type": "string", "label": "Комментарий", "multiline": true}
+      ]
+    }
+  ]
+}

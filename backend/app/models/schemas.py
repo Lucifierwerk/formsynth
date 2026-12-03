@@ -1,7 +1,7 @@
 from __future__ import annotations
 from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 import uuid
 
@@ -10,6 +10,7 @@ import uuid
 
 class Option(BaseModel):
     value: str
+    provider_value: str | None = None  # Yandex choice ID; value stays the display label
     weight: int = 1
     enabled: bool = True
     exclusive: bool = False  # if chosen in multi, no other options are added
@@ -23,6 +24,12 @@ class TextPoolItem(BaseModel):
     gender: str = "any"  # "m" | "f" | "any" — for gender-filtered name packs
 
 
+class YandexMatrixRow(BaseModel):
+    question_id: str
+    row_id: str
+    title: str
+
+
 class Question(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     entry_id: str
@@ -32,6 +39,8 @@ class Question(BaseModel):
     required: bool = False
     enabled: bool = True
     options: list[Option] = []
+    yandex_boolean: bool = False
+    yandex_matrix_row: YandexMatrixRow | None = None
     # For single choice, omit values already selected in the linked checkbox question.
     exclude_selected_from: str | None = None  # source entry_id
     # checkbox-specific
@@ -47,6 +56,8 @@ class Question(BaseModel):
 
 class ParsedForm(BaseModel):
     form_id: str
+    provider: Literal["google", "yandex"] = "google"
+    can_submit: bool = True
     title: str
     description: str | None = None
     questions: list[Question]

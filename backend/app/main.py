@@ -18,7 +18,7 @@ logger.add(sys.stderr, level="DEBUG", colorize=True,
 # ─── App ─────────────────────────────────────────────────────────────────────
 app = FastAPI(
     title="FormSynth API",
-    description="Synthetic Google Forms response generator for research & education",
+    description="Synthetic response generator for Google Forms and Yandex Forms",
     version="1.0.0",
 )
 

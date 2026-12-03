@@ -41,6 +41,17 @@ def test_normal_mode_does_not_send_demo_url_to_previously_parsed_form(monkeypatc
     submit.assert_not_awaited()
 
 
+def test_normal_mode_rejects_mismatched_google_respondent_id(monkeypatch):
+    monkeypatch.delenv("FORMSYNTH_TEST_MODE", raising=False)
+    submit = AsyncMock(return_value=True)
+    monkeypatch.setattr("app.jobs.job_manager.submit_response", submit)
+    cfg = config(url="https://docs.google.com/forms/d/e/expected/viewform", form_id="another-form")
+
+    with TestClient(app) as client:
+        assert client.post("/api/jobs/start", json={"config": cfg.model_dump()}).status_code == 400
+    submit.assert_not_awaited()
+
+
 def test_completed_job_cannot_return_to_running(monkeypatch):
     async def submit(*args, **kwargs):
         return True

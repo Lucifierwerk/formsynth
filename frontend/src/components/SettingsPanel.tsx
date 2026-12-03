@@ -24,7 +24,7 @@ function NumField({
 }
 
 export function SettingsPanel() {
-  const { jobSettings, setJobSettings } = useStore()
+  const { form, jobSettings, setJobSettings } = useStore()
 
   return (
     <div className="space-y-5">
@@ -39,8 +39,10 @@ export function SettingsPanel() {
             onChange={v => setJobSettings({ min_delay: v })} min={0} step={0.5} unit="с" />
           <NumField label="Задержка макс" value={jobSettings.max_delay}
             onChange={v => setJobSettings({ max_delay: v })} min={0} step={0.5} unit="с" />
-          <NumField label="Повторов" value={jobSettings.retry_count}
-            onChange={v => setJobSettings({ retry_count: v })} min={0} max={5} />
+          {form?.provider !== 'yandex' && (
+            <NumField label="Повторов" value={jobSettings.retry_count}
+              onChange={v => setJobSettings({ retry_count: v })} min={0} max={5} />
+          )}
           <NumField label="Размер пачки" value={jobSettings.batch_size}
             onChange={v => setJobSettings({ batch_size: v })} min={0} />
           <NumField label="Пауза пачки" value={jobSettings.batch_pause}

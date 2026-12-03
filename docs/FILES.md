@@ -21,11 +21,13 @@
 | `backend/app/main.py` | FastAPI, диагностика `/health`, подключение WebSocket и раздача собранного frontend |
 | `backend/app/api/routes.py` | REST и WebSocket для разбора, заданий и журнала |
 | `backend/app/models/schemas.py` | Типы запросов, форма, вопросы, настройки, статусы и проверка границ настроек |
-| `backend/app/parser/form_parser.py` | Чтение HTML и преобразование `FB_PUBLIC_LOAD_DATA_` в структуру формы |
-| `backend/app/parser/demo_form.html` | Локальный учебный HTML с пятью вопросами и двумя ветками |
+| `backend/app/parser/form_parser.py` | Выбор источника для разбора и диагностики, Google-парсер HTML и `FB_PUBLIC_LOAD_DATA_` |
+| `backend/app/parser/yandex_parser.py` | Проверка публичной ссылки Яндекса, GET официального API и преобразование страниц, вопросов и вариантов |
+| `backend/app/parser/demo_form.html`, `backend/app/parser/demo_yandex.json` | Автономные примеры Google и Яндекса. У Google три раздела с развилкой, у Яндекса две линейные страницы |
 | `backend/app/generator/response_generator.py` | Выбор по весам, чекбоксы, паки, текстовые пулы и связка имени с полом |
-| `backend/app/sender/form_sender.py` | Расчёт маршрута, сбор полей посещённых разделов, HTTP POST и повторы |
-| `backend/app/jobs/job_manager.py` | Планирование пачек, пауза, продолжение, остановка, счётчики и журнал |
+| `backend/app/sender/form_sender.py` | Отправщик Google. Расчёт маршрута, сбор полей посещённых разделов, HTTP POST и повторы |
+| `backend/app/sender/yandex_sender.py` | JSON Яндекса, в том числе логические значения и оценки по критериям. Одиночный POST и подтверждение по `answer_id` |
+| `backend/app/jobs/job_manager.py` | Выбор отправщика или локальной генерации, пачки, пауза, продолжение, остановка, счётчики и журнал |
 | `backend/app/websocket/ws_manager.py` | Подписки и рассылка событий отдельных задач |
 | `backend/app/testing.py` | Чтение серверного переключателя `FORMSYNTH_TEST_MODE` |
 | `backend/app/**/__init__.py` | Объявления Python-пакетов |
@@ -35,6 +37,7 @@
 | `backend/tests/test_jobs.py` | Проверки настроек и жизненного цикла задач |
 | `backend/tests/test_demo.py` | Парсинг, REST, тестовый режим и снимок WebSocket |
 | `backend/tests/test_sender.py` | Маршруты и отправка на локальный HTTP-приёмник |
+| `backend/tests/test_yandex.py` | Локальная демо-форма, URL, API-разбор, обработка неподдерживаемых форм, маршрутизация задания и локальный HTTP-контракт |
 
 ## Frontend
 

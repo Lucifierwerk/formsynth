@@ -174,7 +174,7 @@ export function Toolbar() {
 
         <input
           className="input flex-1 min-w-[260px] font-mono text-xs"
-          placeholder={testMode ? 'Введите demo' : 'https://docs.google.com/forms/d/e/.../viewform'}
+          placeholder={testMode ? 'demo или demo-yandex' : 'Ссылка на Google Forms или Яндекс Формы'}
           value={url}
           onChange={e => setUrl(e.target.value)}
           onKeyDown={e => e.key === 'Enter' && handleParse()}

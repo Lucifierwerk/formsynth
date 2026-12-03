@@ -16,6 +16,7 @@ from loguru import logger
 import aiohttp
 
 from app.models.schemas import ParsedForm, Question, Option
+from app.parser import yandex_parser
 from app.testing import test_mode_enabled
 
 # ── Question type codes inside FB_PUBLIC_LOAD_DATA_ ──────────────────────────
@@ -68,7 +69,7 @@ def _normalise_url(url: str) -> str:
             return f"https://forms.gle{parts.path}"
         if parts.netloc == "docs.google.com" and (match := _FORM_PATH.fullmatch(parts.path)):
             return f"https://docs.google.com{match['base']}/viewform"
-    raise ValueError("Укажите HTTPS-ссылку на Google Forms")
+    raise ValueError("Укажите публичную HTTPS-ссылку на Google Forms или Яндекс Формы")
 
 
 def _extract_form_id(url: str) -> str:
@@ -78,6 +79,16 @@ def _extract_form_id(url: str) -> str:
         if match and match["published"]:
             return match["id"]
     raise ValueError("Публичная ссылка на форму не найдена. Проверьте доступ для респондентов.")
+
+
+def validate_google_job_url(url: str, form_id: str) -> None:
+    parts = urlsplit(_normalise_url(url))
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", form_id):
+        raise ValueError("Некорректный ID Google Forms")
+    if parts.netloc == "docs.google.com":
+        match = _FORM_PATH.fullmatch(parts.path)
+        if match and match["published"] and match["id"] != form_id:
+            raise ValueError("ID Google Forms не совпадает со ссылкой. Разберите форму заново.")
 
 
 def _extract_load_data_raw(html: str) -> list | None:
@@ -107,7 +118,7 @@ def _extract_load_data(html: str) -> list | None:
 async def _load_form_data(url: str) -> tuple[str, list]:
     if test_mode_enabled():
         if url.strip() != "demo":
-            raise ValueError("В тестовом режиме введите demo вместо ссылки на Google Form")
+            raise ValueError("В тестовом режиме введите demo для Google или demo-yandex для Яндекса")
         form_id = "demo"
         html = Path(__file__).with_name("demo_form.html").read_text(encoding="utf-8")
     else:
@@ -365,6 +376,7 @@ def _parse_load_data(data: list, form_id: str) -> ParsedForm:
 
         return ParsedForm(
             form_id=form_id,
+            can_submit=form_id != "demo",
             title=title_field.strip(),
             description=description or None,
             questions=questions,
@@ -381,6 +393,10 @@ async def fetch_raw_nodes(url: str) -> dict:
     Download form HTML and return raw node data for debugging navigation.
     Shows all nodes with type, title, and raw option arrays.
     """
+    if source := await _load_yandex_source(url):
+        _, _, data = source
+        return {"provider": "yandex", "pages": data["pages"], "conditions": data.get("conditions", [])}
+
     _, data = await _load_form_data(url)
     raw_nodes = data[1][1]
 
@@ -421,9 +437,26 @@ async def fetch_raw_nodes(url: str) -> dict:
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
+async def _load_yandex_source(url: str) -> tuple[str, bool, dict] | None:
+    if url.strip() == yandex_parser.DEMO_YANDEX:
+        if not test_mode_enabled():
+            raise ValueError("Для demo-yandex запустите сервер с FORMSYNTH_TEST_MODE=1")
+        return yandex_parser.DEMO_YANDEX, False, yandex_parser.read_demo()
+    if test_mode_enabled():
+        return None
+    if link := yandex_parser.parse_yandex_link(url):
+        data = await yandex_parser.fetch_form(link.form_id)
+        return link.form_id, link.can_submit, data
+    return None
+
+
 async def parse_form(url: str) -> ParsedForm:
-    """Download and parse a public Google Form. Returns ParsedForm."""
-    form_id, data = await _load_form_data(url)
-    form = _parse_load_data(data, form_id)
+    """Load a published Google or Yandex form, or an offline demo."""
+    if source := await _load_yandex_source(url):
+        form_id, can_submit, data = source
+        form = yandex_parser.parse_yandex_data(data, form_id, can_submit=can_submit)
+    else:
+        form_id, data = await _load_form_data(url)
+        form = _parse_load_data(data, form_id)
     logger.success(f"Parsed '{form.title}' — {len(form.questions)} questions")
     return form
