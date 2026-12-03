@@ -37,7 +37,10 @@ job_manager.set_broadcast(ws_manager.broadcast)
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "service": "FormSynth API v1.0"}
+    result = {"status": "ok", "service": "FormSynth API v1.0"}
+    if revision := os.getenv("RENDER_GIT_COMMIT"):
+        result["revision"] = revision
+    return result
 
 
 # Serve built frontend (production) — must be last

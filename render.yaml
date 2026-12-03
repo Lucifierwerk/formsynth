@@ -5,12 +5,9 @@ services:
     rootDir: backend
     buildCommand: |
       (cd ../frontend && npm ci && npm run build) &&
-      pip install -r requirements.txt &&
-      python -m playwright install --only-shell chromium
+      pip install -r requirements.txt
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     plan: free
     envVars:
-      - key: PLAYWRIGHT_BROWSERS_PATH
-        value: "0"
       - key: PYTHON_VERSION
         value: 3.11.0

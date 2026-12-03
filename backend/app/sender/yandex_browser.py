@@ -1,7 +1,9 @@
 """Submit personal forms through the respondent UI with Yandex's documented URL prefill."""
 import asyncio
+import os
 import re
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
 from playwright.sync_api import Error as BrowserError, sync_playwright
@@ -42,11 +44,18 @@ class PersonalFormBrowser:
     def _submit(self, payload):
         url = prefilled_url(self.form_id, payload)
         if self.page is None:
+            if os.environ.get("RENDER") == "true":
+                os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(Path(__file__).resolve().parents[2] / ".render-browsers")
             self.driver = sync_playwright().start()
             try:
                 browser = self.driver.chromium.launch()
             except BrowserError as exc:
-                raise RuntimeError("Chromium не запустился. Проверьте установку playwright install --only-shell chromium и системных библиотек.") from exc
+                if "Executable doesn't exist" in str(exc):
+                    raise RuntimeError("В окружении запуска отсутствует бинарный файл Chromium") from exc
+                missing = re.findall(r"(lib[\w.-]+\.so(?:\.\d+)*)[^\n]*(?:not found|cannot open shared object file)", str(exc))
+                if missing:
+                    raise RuntimeError(f"Для Chromium отсутствуют библиотеки: {', '.join(sorted(set(missing)))}") from exc
+                raise RuntimeError("Не удалось запустить Chromium. Проверьте системные библиотеки Playwright.") from exc
             self.page = browser.new_page(locale="ru-RU", service_workers="block")
             self.page.set_default_timeout(15000)
         page = self.page

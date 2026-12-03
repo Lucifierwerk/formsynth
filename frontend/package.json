@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "postbuild": "node scripts/prepare-render-browser.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

@@ -23,3 +23,4 @@ Thumbs.db
 # Stamps (local only)
 *.stamp
 *.md5stamp
+backend/.render-browsers/
