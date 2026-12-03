@@ -3,7 +3,7 @@ import json
 import time
 from copy import deepcopy
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from aiohttp import web
@@ -68,32 +68,69 @@ def start_and_wait(client, config):
     pytest.fail("Задача не завершилась")
 
 
-@pytest.mark.parametrize("route, supports_submission", [("cloud", True), ("u", False)])
-def test_online_parse_reads_public_api_and_personal_job_stays_local(monkeypatch, route, supports_submission):
+@pytest.mark.parametrize("route", ["cloud", "u"])
+def test_online_job_uses_sender_for_its_yandex_link(monkeypatch, route):
     monkeypatch.delenv("FORMSYNTH_TEST_MODE", raising=False)
     read = AsyncMock(return_value=demo_data() | {"id": FORM_ID})
     submit = AsyncMock(return_value=True)
     monkeypatch.setattr(yandex_parser, "fetch_form", read)
     monkeypatch.setattr("app.jobs.job_manager.submit_yandex_response", submit)
+    browser = MagicMock()
+    browser.submit = AsyncMock(return_value=123)
+    browser.close = AsyncMock()
+    monkeypatch.setattr("app.jobs.job_manager.PersonalFormBrowser", lambda *args: browser)
     url = f"https://forms.yandex.ru/{route}/{FORM_ID.upper()}?iframe=1"
     with TestClient(app) as client:
         form = client.post("/api/forms/parse", json={"url": url}).json()["form"]
-        assert form["can_submit"] is supports_submission
+        assert form["can_submit"] is True
         read.assert_awaited_once_with(FORM_ID)
         config = {**form, "url": url, "total": 1, "min_delay": 0, "max_delay": 0}
         job_url = start_and_wait(client, config)
         assert client.get(job_url).json()["success_count"] == 1
         logs = client.get(job_url + "/logs").json()
-        assert any("Локальная генерация" in log["message"] for log in logs) is not supports_submission
+        assert not any("Локальная генерация" in log["message"] for log in logs)
         config["form_id"] = "0" * 24
         assert client.post("/api/jobs/start", json={"config": config}).status_code == 400
         config.update(url="demo-yandex", form_id="demo-yandex")
         assert client.post("/api/jobs/start", json={"config": config}).status_code == 400
-    if supports_submission:
+    if route == "cloud":
+        browser.submit.assert_not_awaited()
         assert submit.await_count == 1
         assert submit.await_args.args[0] == FORM_ID
     else:
         submit.assert_not_awaited()
+        browser.submit.assert_awaited_once()
+        browser.close.assert_awaited_once()
+
+
+def test_personal_job_stops_after_unconfirmed_submit(monkeypatch):
+    monkeypatch.delenv("FORMSYNTH_TEST_MODE", raising=False)
+    browser = MagicMock()
+    browser.submit = AsyncMock(side_effect=RuntimeError("Нет подтверждения Яндекса"))
+    browser.close = AsyncMock()
+    monkeypatch.setattr("app.jobs.job_manager.PersonalFormBrowser", lambda *args: browser)
+    form = yandex_parser.parse_yandex_data(demo_data(), FORM_ID, can_submit=True)
+    with TestClient(app) as client:
+        job_url = start_and_wait(client, {
+            **form.model_dump(), "url": URL.replace("/cloud/", "/u/"), "total": 3,
+            "min_delay": 0, "max_delay": 0, "concurrency": 3,
+        })
+        job = client.get(job_url).json()
+        assert (job["status"], job["progress"], job["success_count"], job["error_count"]) == ("failed", 1, 0, 1)
+        browser.submit.assert_awaited_once()
+        browser.close.assert_awaited_once()
+
+
+def test_personal_prefill_encodes_each_question_type():
+    from urllib.parse import parse_qs, urlsplit
+    from app.sender.yandex_browser import prefilled_url
+    url = prefilled_url(FORM_ID, {"choice": ["a", "b"], "flag": False, "text": "а&б + в",
+                                 "scale": [{"row": "r", "column": "c"}]})
+    assert parse_qs(urlsplit(url).query) == {
+        "choice": ["a", "b"], "flag": ["False"], "text": ["а&б + в"], "scale[r]": ["r_c"],
+    }
+    with pytest.raises(ValueError, match="32 000"):
+        prefilled_url(FORM_ID, {"text": "я" * 6000})
 
 
 @pytest.mark.parametrize("url", [

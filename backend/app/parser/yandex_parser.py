@@ -21,7 +21,7 @@ _CHOICE_TYPES = {"radio": "single", "dropdown": "single", "checkbox": "multi"}
 @dataclass(frozen=True)
 class YandexLink:
     form_id: str
-    can_submit: bool
+    personal: bool
 
 
 def parse_yandex_link(url: str) -> YandexLink | None:
@@ -33,7 +33,7 @@ def parse_yandex_link(url: str) -> YandexLink | None:
         raise ValueError("Укажите публичную HTTPS-ссылку на Яндекс Форму в формате /u/ID/ или /cloud/ID/")
     if "key" in parse_qs(parts.query, keep_blank_values=True):
         raise ValueError("Персональные ссылки Яндекс Форм с ключом пока не поддерживаются")
-    return YandexLink(match[2].lower(), can_submit=match[1] == "cloud")
+    return YandexLink(match[2].lower(), personal=match[1] == "u")
 
 
 def form_endpoint(form_id: str) -> str:

@@ -45,6 +45,7 @@ SAVED_HASH=$(cat "$REQ_STAMP" 2>/dev/null || echo "")
 if [ "$CURRENT_HASH" != "$SAVED_HASH" ]; then
   echo "Installing backend dependencies..."
   "$VENV/bin/python" -m pip install -q -r "$REQ_FILE"
+  "$VENV/bin/python" -m playwright install --only-shell chromium
   echo "$CURRENT_HASH" > "$REQ_STAMP"
 else
   echo "Backend dependencies up to date."

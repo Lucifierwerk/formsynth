@@ -40,6 +40,8 @@ if ($currentHash.Trim() -ne $savedHash.Trim()) {
     Write-Host "Installing backend dependencies..." -ForegroundColor Cyan
     & $venvPython -m pip install -q -r $reqFile
     if ($LASTEXITCODE -ne 0) { throw 'Не удалось установить зависимости Python.' }
+    & $venvPython -m playwright install --only-shell chromium
+    if ($LASTEXITCODE -ne 0) { throw 'Не удалось установить Chromium для Яндекс Форм.' }
     $currentHash | Set-Content $stampFile
 } else {
     Write-Host "Backend dependencies up to date." -ForegroundColor DarkGray

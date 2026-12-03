@@ -94,6 +94,9 @@ export function Toolbar() {
 
   async function handleStart() {
     if (!form) return alert('Сначала спарсите форму')
+    if (!testMode && form.provider === 'yandex' && form.can_submit === false) {
+      return alert('Конфигурация сохранена для локальной генерации. Разберите публичную ссылку заново для онлайн-отправки.')
+    }
     setStarting(true)
     clearLogs()
     const config: JobConfig = {
@@ -193,7 +196,7 @@ export function Toolbar() {
           disabled={!form || canControl || starting}
         >
           <Play size={14} />
-          Старт
+          {form?.provider === 'yandex' && !testMode ? 'Отправить' : 'Старт'}
         </button>
 
         <button

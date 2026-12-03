@@ -446,7 +446,7 @@ async def _load_yandex_source(url: str) -> tuple[str, bool, dict] | None:
         return None
     if link := yandex_parser.parse_yandex_link(url):
         data = await yandex_parser.fetch_form(link.form_id)
-        return link.form_id, link.can_submit, data
+        return link.form_id, True, data
     return None
 
 

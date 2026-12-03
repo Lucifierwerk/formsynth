@@ -13,6 +13,7 @@ from app.generator.response_generator import ResponseGenerator
 from app.parser.yandex_parser import DEMO_YANDEX, YandexLink
 from app.sender.form_sender import submit_response
 from app.sender.yandex_sender import build_payload, submit_yandex_response
+from app.sender.yandex_browser import PersonalFormBrowser
 from app.testing import test_mode_enabled
 
 S = JobStatus
@@ -132,11 +133,12 @@ class JobManager:
         gen = ResponseGenerator(cfg)
         submit_url = f"https://docs.google.com/forms/d/e/{cfg.form_id}/formResponse"
         demo = test_mode_enabled()
-        local_yandex = yandex is not None and not yandex.can_submit
+        personal_browser = PersonalFormBrowser(yandex.form_id) if yandex and yandex.personal and not demo else None
         use_yandex_payload = yandex is not None or cfg.url.strip() == DEMO_YANDEX
         ready = self._pause_events[job_id]
         cancelled = self._cancel_events[job_id]
-        sem = asyncio.Semaphore(cfg.concurrency)
+        concurrency = 1 if personal_browser else cfg.concurrency
+        sem = asyncio.Semaphore(concurrency)
 
         async def wait_delay(delay: float) -> None:
             if delay <= 0 or cancelled.is_set():
@@ -153,9 +155,8 @@ class JobManager:
                 except ValueError as exc:
                     await self._log(job_id, "ERROR", f"Ответ #{index}: {exc}")
                     return False
-            if demo or local_yandex:
-                label = "Тестовый ответ" if demo else "Локальный ответ"
-                await self._log(job_id, "SUCCESS", f"{label} #{index}: {json.dumps(payload, ensure_ascii=False)}")
+            if demo:
+                await self._log(job_id, "SUCCESS", f"Тестовый ответ #{index}: {json.dumps(payload, ensure_ascii=False)}")
                 return True
 
             await self._log(job_id, "INFO", f"Отправка ответа #{index}/{cfg.total}")
@@ -163,6 +164,16 @@ class JobManager:
             async def log_cb(level: str, msg: str) -> None:
                 await self._log(job_id, level, msg)
 
+            if personal_browser:
+                try:
+                    answer_id = await personal_browser.submit(payload)
+                except Exception as exc:
+                    job.error_count += 1
+                    job.progress += 1
+                    await self._log(job_id, "ERROR", f"Ответ #{index}: {exc}")
+                    raise
+                await self._log(job_id, "SUCCESS", f"Ответ #{index} принят Яндекс Формами (ID {answer_id})")
+                return True
             if yandex:
                 return await submit_yandex_response(yandex.form_id, payload, index=index, log_cb=log_cb)
             return await submit_response(
@@ -192,17 +203,24 @@ class JobManager:
 
         try:
             mode = "Тестовый запуск" if demo else "Задача запущена"
-            if local_yandex and not demo:
-                mode = "Локальная генерация для личной Яндекс Формы"
-            await self._log(job_id, "INFO", f"{mode} — {cfg.total} ответов, параллельность {cfg.concurrency}")
+            if personal_browser:
+                mode = "Отправка через страницу личной Яндекс Формы"
+            await self._log(job_id, "INFO", f"{mode} — {cfg.total} ответов, параллельность {concurrency}")
             batch_size = cfg.batch_size or cfg.total
             for start in range(0, cfg.total, batch_size):
                 if cancelled.is_set():
                     break
                 end = min(start + batch_size, cfg.total)
-                async with asyncio.TaskGroup() as batch:
+                if personal_browser:
+                    # One page and one confirmation at a time. An uncertain POST stops the batch.
                     for i in range(start, end):
-                        batch.create_task(_send_one(i))
+                        if cancelled.is_set():
+                            break
+                        await _send_one(i)
+                else:
+                    async with asyncio.TaskGroup() as batch:
+                        for i in range(start, end):
+                            batch.create_task(_send_one(i))
                 if end < cfg.total and not cancelled.is_set():
                     await self._log(job_id, "INFO", f"Пауза {cfg.batch_pause} с после {end} ответов")
                     await wait_delay(cfg.batch_pause)
@@ -217,6 +235,8 @@ class JobManager:
                 job.status = S.FAILED
             await self._log(job_id, "ERROR", f"Ошибка задачи: {exc!r}")
         finally:
+            if personal_browser:
+                await personal_browser.close()
             job.finished_at = datetime.utcnow()
             await self.publish_status(job_id)
             self._pause_events.pop(job_id, None)

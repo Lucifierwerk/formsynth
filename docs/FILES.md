@@ -27,6 +27,7 @@
 | `backend/app/generator/response_generator.py` | Выбор по весам, чекбоксы, паки, текстовые пулы и связка имени с полом |
 | `backend/app/sender/form_sender.py` | Отправщик Google. Расчёт маршрута, сбор полей посещённых разделов, HTTP POST и повторы |
 | `backend/app/sender/yandex_sender.py` | JSON Яндекса, в том числе логические значения и оценки по критериям. Одиночный POST и подтверждение по `answer_id` |
+| `backend/app/sender/yandex_browser.py` | Chromium, предзаполнение личной формы, сверка полей и подтверждение записи по ID |
 | `backend/app/jobs/job_manager.py` | Выбор отправщика или локальной генерации, пачки, пауза, продолжение, остановка, счётчики и журнал |
 | `backend/app/websocket/ws_manager.py` | Подписки и рассылка событий отдельных задач |
 | `backend/app/testing.py` | Чтение серверного переключателя `FORMSYNTH_TEST_MODE` |
